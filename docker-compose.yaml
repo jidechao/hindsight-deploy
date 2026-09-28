@@ -1,0 +1,45 @@
+name: hindsight-local
+
+# Hindsight local deployment:
+# - LLM:         DeepSeek (direct, https://api.deepseek.com)
+# - Embeddings:  SiliconFlow Qwen/Qwen3-Embedding-4B (OpenAI-compatible endpoint, 1536 dims via MRL)
+# - Reranker:    SiliconFlow Qwen/Qwen3-Reranker-4B (native siliconflow provider)
+# Slim image: no local embedding/reranker models needed.
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down          (data preserved in the named volume)
+# Reset:  docker compose down -v       (deletes all memories)
+
+services:
+  hindsight:
+    image: ghcr.io/vectorize-io/hindsight:latest-slim
+    container_name: hindsight
+    restart: unless-stopped
+    shm_size: 1g
+    ports:
+      - "8888:8888"   # API server
+      - "9999:9999"   # Control plane (Web UI)
+    environment:
+      # --- LLM: DeepSeek ---
+      HINDSIGHT_API_LLM_PROVIDER: deepseek
+      HINDSIGHT_API_LLM_API_KEY: ${DEEPSEEK_API_KEY}
+
+      # --- Embeddings: SiliconFlow via OpenAI-compatible endpoint ---
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: openai
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL: https://api.siliconflow.cn/v1
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY: ${SILICONFLOW_API_KEY}
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL: Qwen/Qwen3-Embedding-4B
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS: "1536"
+
+      # --- Reranker: SiliconFlow native provider ---
+      HINDSIGHT_API_RERANKER_PROVIDER: siliconflow
+      HINDSIGHT_API_RERANKER_SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY}
+      HINDSIGHT_API_RERANKER_SILICONFLOW_MODEL: Qwen/Qwen3-Reranker-4B
+
+      # Stable worker identity across container restarts (avoids stuck tasks)
+      HINDSIGHT_API_WORKER_ID: hindsight-local
+    volumes:
+      - hindsight_pg_data:/home/hindsight/.pg0
+
+volumes:
+  hindsight_pg_data:
