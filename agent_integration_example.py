@@ -11,32 +11,26 @@
 环境:
     DEEPSEEK_API_KEY 已设置（或从 hindsight-deploy/.env 读取）
     本地 Hindsight 已启动: docker compose up -d  (API 在 localhost:8888)
+
+说明:
+    本示例使用同步封装（适合脚本 / REPL）。
+    在 FastAPI、LangGraph 等异步框架中，请改用 arecall / aretain / acreate_bank，
+    并在退出时调用 await client.aclose()。
 """
 
 from __future__ import annotations
 
 import os
 
-from openai import OpenAI
 from hindsight_client import Hindsight
+from openai import OpenAI
 
 BANK_ID = "my-agent"          # 每个 agent / 每个用户用一个独立 bank，数据严格隔离
 HINDSIGHT_URL = "http://localhost:8888"
 
-# --- 客户端初始化（全局各一份即可，线程安全，可复用） ---
 llm = OpenAI(
     api_key=os.environ.get("DEEPSEEK_API_KEY", ""),
     base_url="https://api.deepseek.com",
-)
-memory = Hindsight(base_url=HINDSIGHT_URL, timeout=30.0)
-
-# 首次运行创建 bank（PUT 语义，幂等，重复执行无副作用）
-memory.create_bank(
-    bank_id=BANK_ID,
-    name="My Agent",
-    mission="你是一个有长期记忆的私人助手，记住用户的偏好、事实和经历。",
-    # disposition 可选：影响 reflect 的语气，不影响 recall
-    # disposition={"skepticism": 3, "literalism": 3, "empathy": 4},
 )
 
 SYSTEM_PROMPT = (
@@ -45,7 +39,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def chat(user_msg: str) -> str:
+def chat(memory: Hindsight, user_msg: str) -> str:
     """一轮带记忆的对话。"""
 
     # 1. 回答前：召回相关记忆（召回质量由服务端的 embedding + reranker 负责）
@@ -75,6 +69,7 @@ def chat(user_msg: str) -> str:
 
     # 3. 回答后：写入本轮对话。Hindsight 服务端会用 LLM 自动抽取事实、
     #    做实体链接、去重合并，不需要客户端预处理。
+    #    高吞吐场景可传 retain_async=True，避免阻塞对话返回。
     memory.retain(
         bank_id=BANK_ID,
         content=f"用户: {user_msg}\n助手: {answer}",
@@ -84,7 +79,15 @@ def chat(user_msg: str) -> str:
 
 
 if __name__ == "__main__":
-    print(chat("我叫张伟，住在杭州，最喜欢的编程语言是 Rust。"))
-    print("---")
-    print(chat("我最喜欢的编程语言是什么？"))   # 第二轮能答上 → 记忆生效
-    memory.close()   # 进程退出前关闭 SDK 内部的 aiohttp 连接池
+    with Hindsight(base_url=HINDSIGHT_URL, timeout=30.0) as memory:
+        # 首次运行创建 bank（PUT 语义，幂等，重复执行无副作用）
+        # retain_mission 引导 retain() 抽取哪些事实；如需配置 reflect 人格，
+        # 可进一步调用 memory.update_bank_config(BANK_ID, reflect_mission=..., disposition_empathy=4)
+        memory.create_bank(
+            bank_id=BANK_ID,
+            retain_mission="记住用户的偏好、事实和经历，忽略寒暄与无意义客套。",
+        )
+
+        print(chat(memory, "我叫张伟，住在杭州，最喜欢的编程语言是 Rust。"))
+        print("---")
+        print(chat(memory, "我最喜欢的编程语言是什么？"))   # 第二轮能答上 → 记忆生效

@@ -31,6 +31,9 @@ services:
       HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL: Qwen/Qwen3-Embedding-4B
       HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS: "1536"
 
+      # --- Knowledge Banks: reuse the memory bank's text embedder (slim image has no torch) ---
+      HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER: text
+
       # --- Reranker: SiliconFlow native provider ---
       HINDSIGHT_API_RERANKER_PROVIDER: siliconflow
       HINDSIGHT_API_RERANKER_SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY}

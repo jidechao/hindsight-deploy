@@ -22,6 +22,8 @@ DeepSeek 做 LLM，SiliconFlow 做 embedding + reranker 的单容器部署。
 | `sdk_smoke_test.py` | SDK 连通性冒烟测试（recall `default` bank，只读） |
 | `agent_integration_example.py` | **集成示例 1**：三段式记忆循环的最小可运行 agent（见下文） |
 | `reflect_demo.py` | **集成示例 2**：reflect 四幕能力演示（见下文） |
+| `production_agent_demo.py` | **集成示例 3**：生产级异步写入、覆盖更新、标签隔离、精细检索与 MCP 探测 |
+| `advanced_knowledge_demo.py` | **集成示例 4**：高阶能力——Mental Models、Pages、Knowledge Banks 融合与文件摄入 |
 
 ## 常用命令
 
