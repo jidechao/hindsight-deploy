@@ -108,7 +108,7 @@ uv run --no-project --with hindsight-client --with openai python agent_integrati
 | `recall(max_tokens=...)` | 控制注入 prompt 的记忆体量，防止撑爆上下文 |
 | `retain(retain_async=True)` | 后台处理模式，对话路径不被服务端 LLM 抽取阻塞（高吞吐用） |
 | `retain(metadata={...})` | 来源标记，控制面 UI 可筛选 |
-| 异步代码 | 全部方法有 `a` 前缀异步版：`await client.aretain(...)` / `arecall` / `areflect`，或 `async with Hindsight(...) as client` |
+| 异步代码 | 全部方法有 `a` 前缀异步版：`await client.aretain(...)` / `arecall` / `areflect`，退出时调用 `await client.aclose()` |
 | MCP | 服务器原生暴露 MCP 端点（`get_version().features.mcp` 已验证为 True），MCP 化的 agent 可直连 |
 
 ### 示例 2：`reflect_demo.py` —— reflect 四幕演示
@@ -135,6 +135,40 @@ uv run --no-project --with hindsight-client python reflect_demo.py
 ```
 
 **选型建议**：agent 主循环用 **recall 注入**（prompt 完全可控、省一次 LLM 调用）；**reflect** 适合独立问答入口、需要人格/合规硬约束的场景、以及"记忆问答直接出结构化数据"（`response_schema`）的需求。
+
+### 示例 3：`production_agent_demo.py` —— 生产级 Agent 集成五幕演示
+
+聚焦线上 Agent 接入 Hindsight 最常用的工程能力，全程使用异步接口（`aretain` / `arecall` / `areflect` + `await client.aclose()`），自建并自动清理 `prod-agent-demo` bank：
+
+1. **异步后台写入 + 幂等重试**：`aretain(..., retain_async=True, operation_id=str(uuid.uuid4()))` 非阻塞提交任务，通过 `client.operations.get_operation_status()` 轮询至 `completed`；网络重试传相同 `operation_id` 不会重复写入
+2. **批量写入 + 按文档覆盖更新**：`aretain_batch()` 一次写入多篇文档，再用相同 `document_id` + `update_mode="replace"` 修订项目排期（Q3 → Q4），替换旧事实而不产生矛盾冗余
+3. **标签隔离与规则作用域**：
+   - 对比 `tags_match="any"`（包含未打标签记忆）与 `tags_match="any_strict"`（严格排除未打标签记忆）
+   - `tag_groups` 布尔组合过滤（`project:alpha AND NOT scope:confidential`），在单 bank 内实现权限隔离
+   - 按标签生效的 `directive`（`tags=["domain:finance"]`）：普通查询不触发，命中财务标签时强制输出合规提示
+4. **精细检索控制**：组合 `types`、`include_entities=True`、`include_chunks=True`、`query_timestamp`、`temporal_window`、`min_scores` 与 `trace=True`，按时间窗口和分数阈值控噪并拿回实体/原文块/检索轨迹
+5. **MCP 原生接入验证**：检查 `features.mcp`，直接向 `http://localhost:8888/mcp/{bank_id}/` 发送标准 `initialize` 探测，并输出可直接粘贴使用的 `claude mcp add` 命令
+
+运行：
+
+```powershell
+uv run --no-project --with hindsight-client python production_agent_demo.py
+```
+
+### 示例 4：`advanced_knowledge_demo.py` —— 高阶记忆与知识能力四幕演示
+
+展示 Hindsight 区别于普通向量 RAG 的特色高阶能力，自建并自动清理 `adv-knowledge-demo` bank 与 `adv-ops-kb-demo` 知识库：
+
+1. **Mental Models（心智模型）**：`acreate_mental_model()` 将零散架构事实自动综合为高层认知，`asearch_mental_models()` 混合检索；写入新决策后调用 `arefresh_mental_model()` 刷新，并通过 `aget_mental_model_history()` 查看版本历史
+2. **Pages（自动刷新的合成文档树）**：`acreate_page_folder()` + `acreate_page()` 构建目录与合成 Markdown 页面，`aget_page_tree()` 查看树结构，`aget_page()` 读取渲染后的文档，`asearch_pages()` 混合搜索
+3. **Knowledge Banks（外部知识库融合）**：`acreate_knowledge_bank()` + `aingest_knowledge_texts()` 入库运维手册，通过 `aupdate_bank_config(DEMO_BANK, knowledge_banks=[DEMO_KB])` 挂载到记忆 bank，单次 `areflect()` 同时融合“团队架构记忆 + 外部运维手册”生成排查方案
+4. **文件记忆摄入**：`aretain_files()` 上传本地 Markdown 复盘报告并附带 `files_metadata` 标签；通过轮询 `client.operations.list_operations(bank_id, status=...)` 等待父解析任务及子 `batch_retain` 任务全部落库后，按标签精准召回文件内容
+
+运行：
+
+```powershell
+uv run --no-project --with hindsight-client python advanced_knowledge_demo.py
+```
 
 > 注：`uv run --no-project` 创建独立的临时环境只装所需包。若把本目录放进一个 uv workspace（如 hindsight 源码仓库）内使用，`--no-project` 必不可少，否则 uv 会尝试同步整个 workspace。
 
@@ -197,8 +231,8 @@ directive   法则层：无论如何必须遵守什么    （硬，定义红线�
 
 ### 配置方式
 
-- 建 bank 时传：`create_bank(mission=..., disposition={...})`
-- 事后改：`update_bank_config(bank_id, ...)` / `PATCH /v1/default/banks/{bank_id}/config`
+- 建 bank 时传：`create_bank(bank_id=..., retain_mission=..., reflect_mission=...)`
+- 配置 disposition 与其他项：`update_bank_config(bank_id, disposition_skepticism=5, disposition_literalism=4, disposition_empathy=2)` / `PATCH /v1/default/banks/{bank_id}/config`
 - 全局 env 兜底：`HINDSIGHT_API_DISPOSITION_SKEPTICISM` 等（按层级配置，会被单 bank 覆盖）
 
 ## 注意事项
@@ -231,7 +265,18 @@ directive   法则层：无论如何必须遵守什么    （硬，定义红线�
 
 启动即依赖 DeepSeek 和 SiliconFlow 的 API 可达性和余额。retain/recall 失败时先看 `docker compose logs -f` 里的 provider 报错，再查两个 key 的额度。
 
-## 部署验证记录（2026-09-25）
+### 8. Slim 镜像启用 Knowledge Banks 需配置文本 Embedder
+
+Knowledge Banks 默认使用本地 `torch` 多模态 embedder，而 `latest-slim` 镜像不含 `torch`。本部署已在 `docker-compose.yaml` 中配置 `HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER: text`，直接复用记忆库的 SiliconFlow `Qwen/Qwen3-Embedding-4B`（1536 维）端点，无需额外密钥或模型。
+
+## 部署验证记录
+
+### 2026-12-29（升级至 `v1.4.1`）
+
+- 拉取最新 `ghcr.io/vectorize-io/hindsight:latest-slim`，保留原数据卷完成 Alembic 自动迁移，`/health` 与控制面（9999）均正常
+- 全套 5 个脚本验证通过：`sdk_smoke_test.py`、`agent_integration_example.py`、`reflect_demo.py`、`production_agent_demo.py`、`advanced_knowledge_demo.py`
+
+### 2026-09-25（首次部署）
 
 - 迁移完成，embedding 列从 384 → 1536 维，HNSW 索引重建成功
 - retain 中文内容 → DeepSeek 抽取出 3 条事实（住杭州 / 喜欢 Rust / 2024 年开始用 Hindsight），实体识别正常
